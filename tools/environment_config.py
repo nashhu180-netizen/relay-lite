@@ -11,6 +11,14 @@ import tomllib
 from pathlib import Path, PureWindowsPath
 from typing import Mapping
 
+_TOOLS_DIR = str(Path(__file__).resolve().parent)
+if _TOOLS_DIR not in sys.path:
+    sys.path.insert(0, _TOOLS_DIR)
+try:
+    import herdr_resolver
+except ImportError:  # pragma: no cover - installed skill package may omit vendored helper
+    herdr_resolver = None
+
 
 SCHEMA = "relay-lite.environment.v1"
 _NAME = re.compile(r"[a-z][a-z0-9_-]*\Z")
@@ -111,7 +119,13 @@ def evaluate(skill_dir: Path, environment: str | None = None, expected: str | No
     assert isinstance(definition, dict)
     required = definition["required_env"]
     assert isinstance(required, dict)
-    if any(env.get(key) != value for key, value in required.items()):
+    if chosen == "herdr" and herdr_resolver is not None:
+        seat = herdr_resolver.resolve_env(env, lookup_labels=False)
+        if seat.runtime != "hc" and any(env.get(key) != value for key, value in required.items()):
+            raise ConfigError("environment_required")
+    elif chosen == "herdr" and env.get("HC_TERMINAL_ID") and not env.get("HERDR_PANE_ID"):
+        pass
+    elif any(env.get(key) != value for key, value in required.items()):
         raise ConfigError("environment_required")
     protocol = _protocol_path(skill_dir, definition["protocol"])
     return {"schema": SCHEMA, "state": "READY", "environment": chosen,

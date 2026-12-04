@@ -151,3 +151,12 @@ TEST_ENV = "ready"
         base = (self.skill/'environments.toml').read_text()
         self.write_config(base+'\n[environments.other]\nprotocol = "references/missing.md"\n[environments.other.required_env]\n')
         self.assert_blocked('protocol_missing', env={'TEST_ENV':'ready'})
+
+    def test_herdr_core_hc_terminal_id_dual_track_allows_real_herdr_env(self) -> None:
+        real_skill = ROOT / "skill"
+        payload = environment_config.evaluate(
+            real_skill, "herdr", "herdr", env={"HC_TERMINAL_ID": "t3", "HC_SESSION": "s1"}
+        )
+        self.assertEqual("READY", payload["state"])
+        with self.assertRaises(environment_config.ConfigError):
+            environment_config.evaluate(real_skill, "herdr", "herdr", env={})

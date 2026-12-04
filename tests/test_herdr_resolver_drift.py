@@ -8,7 +8,7 @@ import unittest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'tools'))
 import herdr_resolver  # noqa: E402
 
-CANONICAL_SHA256 = '1be66ac2110c03238f5c9b687c5488fca61b518ee95e8d817c0245c999abfc5e'
+CANONICAL_SHA256 = '3e6d4c242bed32ad464298a3d05692c6767ecb6528679855cb3543481b196b3f'
 
 
 class TestHerdrResolverDrift(unittest.TestCase):
@@ -27,6 +27,21 @@ class TestHerdrResolverDrift(unittest.TestCase):
         self.assertEqual(cleaned['DISABLE_AUTOUPDATER'], '1')
         self.assertEqual(cleaned['XDG_CONFIG_HOME'], '/tmp/x')
         self.assertNotIn('HERDR_PANE_ID', cleaned)
+
+    def test_windows_platform_gate_skips_unix_socket_without_getuid(self):
+        import types
+        from unittest import mock
+
+        win_os = types.SimpleNamespace(name='nt', environ=herdr_resolver.os.environ, path=herdr_resolver.os.path)
+        win_sock = types.SimpleNamespace(AF_INET=herdr_resolver.socket.AF_INET, SOCK_STREAM=herdr_resolver.socket.SOCK_STREAM)
+        with mock.patch.object(herdr_resolver, 'os', win_os), mock.patch.object(herdr_resolver, 'socket', win_sock):
+            self.assertIsNone(herdr_resolver.resolve_socket_path('s1', env={'HC_TERMINAL_ID': 't3'}))
+            hc = herdr_resolver.resolve_env(env={'HC_TERMINAL_ID': 't3', 'HC_SESSION': 's1'}, lookup_labels=True)
+            self.assertEqual((hc.runtime, hc.terminal_id, hc.pane_id, hc.socket_path), ('hc', 't3', 't3', None))
+            tui = herdr_resolver.resolve_env(env={'HERDR_PANE_ID': 'w1:p1', 'HERDR_SESSION': 's1'})
+            self.assertEqual((tui.runtime, tui.in_env, tui.pane_id), ('tui', True, 'w1:p1'))
+            with self.assertRaises(herdr_resolver.ResolverError):
+                herdr_resolver.HcRpcClient('s1', env={})
 
 
 if __name__ == '__main__':

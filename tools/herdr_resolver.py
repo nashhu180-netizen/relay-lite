@@ -50,10 +50,17 @@ def bare_address(target):
     return value
 
 
+def _supports_unix_hc():
+    """Return True when this platform supports Unix-domain herdr-core sockets."""
+    return os.name != 'nt' and hasattr(os, 'getuid') and hasattr(socket, 'AF_UNIX')
+
+
 def resolve_socket_path(session='default', socket_path=None, env=None):
     """Resolve the herdr-core Unix socket path without starting a server."""
     if socket_path:
         return str(socket_path)
+    if not _supports_unix_hc():
+        return None
     source = os.environ if env is None else env
     active_session = source.get('HC_SESSION') or 'default'
     if session == active_session:
@@ -102,6 +109,11 @@ class HcRpcClient:
         self.session = session or 'default'
         self.socket_path = resolve_socket_path(self.session, socket_path, env=env)
         self.default_timeout = float(timeout)
+        if not _supports_unix_hc() or not self.socket_path:
+            raise ResolverError(
+                'unavailable',
+                f'herdr-core unix socket unsupported on this platform (session {self.session})',
+            )
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.sock.settimeout(self.default_timeout)
         try:
@@ -238,7 +250,7 @@ def resolve_env(env=None, *, lookup_labels=False, socket_path=None, client=None)
         ws_id = None
         tab_id = None
         pane_id = hc_term
-        if lookup_labels or client is not None:
+        if (lookup_labels and _supports_unix_hc()) or client is not None:
             owned = client is None
             rpc = client or HcRpcClient(session, socket_path=sock, env=source)
             try:

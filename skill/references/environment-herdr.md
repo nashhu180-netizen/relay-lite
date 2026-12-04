@@ -7,7 +7,7 @@
 先执行核心环境配置 gate，非零/非 READY 停止；命中 RELAY_RECEIPT 先按原角色 fail-closed 分流，不能借工具错误绕过零写入通知出口。任何 Herdr 控制命令前：
 
 ```bash
-test "${HERDR_ENV:-}" = 1
+test "${HERDR_ENV:-}" = 1   # 或 herdr-core 双轨下的 HC_TERMINAL_ID
 herdr --skill
 herdr --version
 herdr --help
@@ -64,11 +64,11 @@ herdr pane run <返回的monitor-pane-id> "python3 <SPACE_WATCH> --workspace <�
 herdr pane process-info --pane <同一monitor-pane-id>
 ```
 
-仓内 SPACE_WATCH=`tools/space_watch.py`；安装后 `<SKILL_DIR>/space_watch.py`。空白/特殊字符路径须按真实shell转义，不用JSON当shell转义。普通monitor pane不出现在agent list中；脚本用pane get核self等于HERDR_PANE_ID且workspace_id正确。旧 `--self <watcher_name>` 兼容已启动agent，仍检查真实pane与继承身份；无持久宿主能力时不要把它当默认常驻方式。
+仓内 SPACE_WATCH=`tools/space_watch.py`；安装后 `<SKILL_DIR>/space_watch.py`。空白/特殊字符路径须按真实shell转义，不用JSON当shell转义。普通monitor pane不出现在agent list中；脚本用pane get核self等于HERDR_PANE_ID（或herdr-core下的HC_TERMINAL_ID）且workspace_id正确。旧 `--self <watcher_name>` 兼容已启动agent，仍检查真实pane与继承身份；无持久宿主能力时不要把它当默认常驻方式。
 
 启动后从指定终端只提取 `SPACE_WATCH_STARTED workspace=<id> pid=<pid> interval=120`，并用process-info/实际PID核程序仍活；只保留这些白名单事实，不能用shell文本猜PID，也不保存终端全文。同服务端/space固定内存socket占位防止重复启动；新实例冲突失败不影响旧实例，不生成repo/workspace锁文件。
 
-脚本先拒绝缺失HERDR_ENV和存在（含空值）的RELAY_RECEIPT；每120秒按workspace_id动态发现agent，排除self与主编排的实际pane，不按kind/前缀/派单名单过滤，未命名agent按pane观察。身份/环境硬闸仍停止；临时只读命令失败/状态不全/list-get竞争保留原基线，下一节拍重新只读观察，避免假消失。
+脚本先拒绝缺失HERDR_ENV（herdr-core双轨允许HC_TERMINAL_ID）和存在（含空值）的RELAY_RECEIPT；每120秒按workspace_id动态发现agent，排除self与主编排的实际pane，不按kind/前缀/派单名单过滤，未命名agent按pane观察。身份/环境硬闸仍停止；临时只读命令失败/状态不全/list-get竞争保留原基线，下一节拍重新只读观察，避免假消失。
 
 变化通知先核接收者并向其精确pane执行一次：
 

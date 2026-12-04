@@ -15,7 +15,16 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable
+
+_TOOLS_DIR = str(Path(__file__).resolve().parent)
+if _TOOLS_DIR not in sys.path:
+    sys.path.insert(0, _TOOLS_DIR)
+try:
+    import herdr_resolver
+except ImportError:  # pragma: no cover - installed skill package may omit vendored helper
+    herdr_resolver = None
 
 POLL_SECONDS = 120
 
@@ -42,7 +51,11 @@ def acquire_instance(workspace: str, env: dict[str, str]) -> socket.socket:
     Port collisions fail closed. Do not use SO_REUSEADDR, which allows duplicate
     binders on Windows. The socket never accepts connections or sends data.
     """
-    scope = env.get("HERDR_SOCKET_PATH") or env.get("HERDR_SESSION", "default")
+    if herdr_resolver is not None:
+        seat = herdr_resolver.resolve_env(env, lookup_labels=False)
+        scope = seat.socket_path or seat.session
+    else:
+        scope = env.get("HC_SOCKET") or env.get("HERDR_SOCKET_PATH") or env.get("HERDR_SESSION", "default")
     digest = hashlib.sha256(f"{scope}\0{workspace}".encode()).digest()
     port = 39000 + int.from_bytes(digest[:4], "big") % 20000
     guard = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -66,15 +79,47 @@ class AgentState:
 def check_environment(env: dict[str, str]) -> None:
     if "RELAY_RECEIPT" in env:
         raise WatchError("relay_receipt_present")
+    if herdr_resolver is not None:
+        seat = herdr_resolver.resolve_env(env, lookup_labels=False)
+        if not (seat.runtime == "hc" or env.get("HERDR_ENV") == "1"):
+            raise WatchError("herdr_environment_required")
+        return
     if env.get("HERDR_ENV") != "1":
         raise WatchError("herdr_environment_required")
 
 
+def _caller_pane(env: dict[str, str]) -> str | None:
+    if herdr_resolver is not None:
+        seat = herdr_resolver.resolve_env(env, lookup_labels=False)
+        return seat.terminal_id if seat.runtime == "hc" else seat.pane_id
+    return env.get("HERDR_PANE_ID")
+
+
+def _same_pane(candidate: str | None, caller: str | None, env: dict[str, str]) -> bool:
+    if not candidate or not caller:
+        return False
+    if candidate == caller:
+        return True
+    if herdr_resolver is not None and herdr_resolver.resolve_env(env, lookup_labels=False).runtime == "hc":
+        return herdr_resolver.bare_address(candidate) == herdr_resolver.bare_address(caller)
+    return False
+
+
 class Herdr:
+    def __init__(self, env: dict[str, str] | None = None):
+        self.env = env
+
+    def _bin(self) -> str:
+        if self.env is None:
+            return "herdr"
+        if herdr_resolver is not None:
+            return herdr_resolver.herdr_bin(self.env, runtime="tui")
+        return self.env.get("HERDR_BIN_PATH") or "herdr"
+
     def call(self, *args: str) -> dict:
         try:
             proc = subprocess.run(
-                ["herdr", *args], capture_output=True, timeout=15, check=False,
+                [self._bin(), *args], capture_output=True, timeout=15, check=False,
             )
         except (OSError, subprocess.TimeoutExpired):
             raise WatchError("herdr_command_failed") from None
@@ -161,23 +206,24 @@ class SpaceWatch:
         agents = self.client.agents()  # Rediscover every cycle; never a name prefix.
         members = [a for a in agents if a.get("workspace_id") == self.workspace]
         if self.own_name is None:
-            pane = self.env.get("HERDR_PANE_ID")
-            own = [a for a in members if pane and a.get("pane_id") == pane]
+            pane = _caller_pane(self.env)
+            own = [a for a in members if pane and _same_pane(a.get("pane_id"), pane, self.env)]
         else:
             own = [a for a in members if agent_name(a) == self.own_name]
         if not own:
             # A normal shell is deliberately absent from agent list. Resolve only
             # the caller's own inherited pane; never another pane by a guessed ID.
-            caller_pane = self.env.get("HERDR_PANE_ID")
+            caller_pane = _caller_pane(self.env)
             if not caller_pane or self.own_name not in {None, caller_pane}:
                 raise WatchError("watcher_identity_not_in_workspace")
             pane = self.client.pane(caller_pane)
-            if pane.get("pane_id") != caller_pane or pane.get("workspace_id") != self.workspace:
+            if not _same_pane(pane.get("pane_id"), caller_pane, self.env) or pane.get("workspace_id") != self.workspace:
                 raise WatchError("watcher_identity_mismatch")
             own = [dict(pane, name=caller_pane)]
         if len(own) != 1:
             raise WatchError("watcher_identity_not_in_workspace")
-        if self.env.get("HERDR_PANE_ID") and own[0].get("pane_id") != self.env["HERDR_PANE_ID"]:
+        caller = _caller_pane(self.env)
+        if caller and not _same_pane(own[0].get("pane_id"), caller, self.env):
             raise WatchError("watcher_identity_mismatch")
         self.own_name = agent_name(own[0])
         if self.notify == self.own_name:
@@ -279,13 +325,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--notify", required=True, help="orchestrator Herdr name")
     parser.add_argument("--self", dest="own_name", help="own shell pane ID or legacy watcher agent name")
     args = parser.parse_args(argv)
-    watch = SpaceWatch(args.workspace, args.notify, args.own_name, Herdr(), dict(os.environ))
+    env = dict(os.environ)
+    watch = SpaceWatch(args.workspace, args.notify, args.own_name, Herdr(env), env)
     guard = None
     try:
-        check_environment(dict(os.environ))
+        check_environment(env)
         # Check identities before taking the per-workspace guard.
         watch.poll()
-        guard = acquire_instance(args.workspace, dict(os.environ))
+        guard = acquire_instance(args.workspace, env)
         print(f"SPACE_WATCH_STARTED workspace={args.workspace} pid={os.getpid()} interval={POLL_SECONDS}", flush=True)
         run(watch)
     except WatchError as exc:

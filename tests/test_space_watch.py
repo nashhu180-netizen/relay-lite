@@ -306,6 +306,15 @@ class SpaceWatchTests(unittest.TestCase):
                     self.assertEqual(2, sw.main(["--workspace", "w68", "--notify", "orch"]))
                     run.assert_not_called()
 
+    def test_hc_terminal_id_dual_track_environment_and_identity(self):
+        hc_env = {"HC_TERMINAL_ID": "t7", "HC_SESSION": "s1"}
+        sw.check_environment(hc_env)
+        client = FakeHerdr()
+        client.rows = [agent("orch", pane="hc-sp1:t1"), agent("watcher2", pane="hc-sp1:t7"), agent("exec1", pane="hc-sp1:t9")]
+        watch = sw.SpaceWatch("w68", "orch", None, client, hc_env)
+        snap = watch.snapshot()
+        self.assertEqual(set(snap), {"exec1"})
+
 
 class HerdrDeliveryTests(unittest.TestCase):
     def reply(self, result=None, *, code=0, raw=None):
